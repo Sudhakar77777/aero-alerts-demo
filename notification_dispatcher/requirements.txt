@@ -1,0 +1,8 @@
+fastapi
+uvicorn[gunicorn]
+python-dotenv
+twilio
+sendgrid
+requests
+prometheus_client
+redis>=4.5.0

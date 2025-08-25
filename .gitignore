@@ -1,0 +1,30 @@
+# Python-generated files
+__pycache__/
+*.py[ocd]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Ignore environment and secrets
+.env
+
+# Ignore SQLite DB
+*.db
+
+# Ignore virtual environments
+.venv/
+env/
+venv/
+
+# Ignore dependency lock files (optional)
+poetry.lock
+Pipfile.lock
+
+# VSCode / IDE files
+.vscode/
+.idea/
+
+# Log and output files
+*.log
+logs/

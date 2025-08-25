@@ -1,0 +1,18 @@
+startDelaySeconds: 0
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+rules:
+  - pattern: "org.apache.ZooKeeperService<name0=ReplicatedServer_id[0-9]+,name1=(\w+),name2=(\w+)><>(\w+)"
+    name: zookeeper_$1_$2_$3
+    type: GAUGE
+    help: "Zookeeper metric $1 $2 $3"
+
+  - pattern: "org.apache.ZooKeeperService<name0=ReplicatedServer_id[0-9]+,name1=(\w+)><>(\w+)"
+    name: zookeeper_$1_$2
+    type: GAUGE
+    help: "Zookeeper metric $1 $2"
+
+  - pattern: "org.apache.ZooKeeperService<name0=StandaloneServer_port[0-9]+><>(\w+)"
+    name: zookeeper_$1
+    type: GAUGE
+    help: "Zookeeper metric $1"

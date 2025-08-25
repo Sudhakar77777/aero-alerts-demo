@@ -1,0 +1,238 @@
+# Main Docker Compose file
+services:
+
+  # SourceData Connector
+  source_data_connector:
+    image: "ghcr.io/flightaware/firestarter/firestarter_connector:${FS_VERSION:-latest}"
+    container_name: source_data_connector
+    build:
+      context: .
+      dockerfile: connector/Dockerfile
+    volumes:
+      - ./logs:/app/logs   # Mount shared volume for logs
+    init: true
+    networks:
+      - internal
+    ports:
+      - "${STREAMING_PORT:-127.0.0.1:1601}:1601"  # Optional raw Firehose stream access
+      - "8001:8000"
+    environment:
+      - FH_USERNAME=${FH_USERNAME:?FH_USERNAME variable must be set}
+      - FH_APIKEY=${FH_APIKEY:?FH_APIKEY variable must be set}
+      - LOG_LEVEL=INFO  # Set the log level here
+      - LOG_FILE=/app/logs/source_data_connector.log
+      - PYTHONPATH=/app
+      - KAFKA_TOPIC_NAME=events
+      # OPTIONAL environment variables
+      # Firehose URL, defaults to firehose-test.flightaware.com.
+      # firehose.flightaware.com can also be used
+      - SERVER
+      # Streaming compression of incoming Firehose data. Valid values are gzip,
+      # deflate, or compress. Leave blank to disable compression.
+      - COMPRESSION
+      # Frequency in seconds to print stats about connection (messages/bytes
+      # per second). Set to 0 to disable.
+      - PRINT_STATS_PERIOD
+      # Frequency in seconds that Firehose should send a synthetic "keepalive"
+      # message to help connector ensure the connection is still alive. If no
+      # such message is received within roughly $keepalive seconds, connector
+      # will automatically reconnect to Firehose.
+      - KEEPALIVE
+      # The number of times that the same pitr seen in consecutive keeplive
+      # messages should trigger an error and a restart of the connection
+      - KEEPALIVE_STALE_PITRS
+      # "Time mode" of Firehose init command. Can be "live" or "pitr <pitr>";
+      # range is currently not supported.
+      # See https://flightaware.com/commercial/firehose/documentation/commands
+      # for more details.
+      - INIT_CMD_TIME
+      # The "optional" section of the Firehose init command. Mostly consists of
+      # filters for the data. Do not put username, password, keepalive, or
+      # compression commands here. Documentation at
+      # https://flightaware.com/commercial/firehose/documentation/commands
+      - INIT_CMD_ARGS
+      # PYTHON settings
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      - kafka
+
+  cancel_detector:
+    image: cancel_detector_image
+    container_name: cancel_detector
+    build:
+      context: .
+      dockerfile: ./cancel_detector/Dockerfile
+    volumes:
+      - ./cancel_detector/db:/app/db  # Mount a volume to persist SQLite DB
+      - ./logs:/app/logs   # Mount shared volume for logs
+    networks:
+      - internal
+    ports:
+      - "8002:8000"
+    environment:
+      - DATABASE_PATH=/app/db/cancel_log.db  # SQLite DB path
+      - KAFKA_TOPIC_NAME=events
+      - KAFKA_BROKER_URL=kafka:9092
+      - LOG_LEVEL=INFO  # Set the log level here
+      - LOG_FILE=/app/logs/cancel_detector.log
+      - PYTHONPATH=/app
+    depends_on:
+      - kafka
+      - redis
+
+
+  # Customer Inventory -- Setup for 3rd Party Client Integration
+  customer_inventory:
+    container_name: customer_inventory
+    build:
+      context: .
+      dockerfile: ./customer_inventory/Dockerfile
+    volumes:
+      - ./customer_inventory/db:/app/db
+      - ./logs:/app/logs
+    networks:
+      - internal
+    environment:
+      - DATABASE_PATH=/app/db/customer_inventory.db # SQLite DB path
+      - LOG_FILE=/app/logs/customer_inventory.log
+      - PYTHONPATH=/app
+    ports:
+      - "8003:8000"
+
+
+  # Notification Dispatcher - Send email + Watsapp / SMS
+  notification_dispatcher:
+    build:
+      context: .
+      dockerfile: ./notification_dispatcher/Dockerfile
+    container_name: notification_dispatcher
+    volumes:
+      - ./notification_dispatcher/db:/app/db
+      - ./logs:/app/logs  # Mount logs for persistent access
+      - ./customer_inventory/db/customer_inventory.db:/app/db/customer_inventory.db
+    networks:
+      - internal
+    environment:
+      - LOG_FILE=/app/logs/notification_dispatcher.log
+      - PYTHONPATH=/app
+      - USE_FAKE_SENDERS=false  # Change this to false when you're ready to use real services
+      - DATABASE_PATH=/app/db/notification_log.db
+      - SENDGRID_API_KEY=your_sendgrid_api_key
+      - TWILIO_ACCOUNT_SID=your_twilio_sid
+      - TWILIO_AUTH_TOKEN=your_twilio_token
+      # WA settings
+      - WA_API_URL=${WA_API_URL}
+      - WA_PHONE_NUMBER_ID=${WA_PHONE_NUMBER_ID}
+      - WA_ACCESS_TOKEN=${WA_ACCESS_TOKEN}
+      # GMX SMTP settings
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
+      - SMTP_USERNAME=${SMTP_USERNAME}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+    ports:
+      - "8004:8000"  # Expose FastAPI app on port 8000
+    depends_on:
+      - redis  # If you're using Redis to handle cancel alerts or queuing
+
+  # Admin Dashboard (FastAPI backend)
+  admin_dashboard:
+    container_name: admin_dashboard
+    build:
+      context: .
+      dockerfile: ./admin_dashboard/backend/Dockerfile
+    volumes:
+      - ./notification_dispatcher/db/notification_log.db:/app/db/notification_log.db  # Shared access to notification_log.db
+      - ./cancel_detector/db/cancel_log.db:/app/db/cancel_log.db
+      - ./logs:/app/logs
+    networks:
+      - internal
+    ports:
+      - "8005:8000"  # Dashboard API exposed at host:8005
+    environment:
+      - DATABASE_PATH=/app/db/notification_log.db
+      - LOG_FILE=/app/logs/admin_dashboard.log
+      - PYTHONPATH=/app
+    depends_on:
+      - redis
+      - notification_dispatcher
+
+  # Admin Dashboard (React fontend)
+  admin_dashboard_app:
+    container_name: admin_dashboard_app
+    build:
+      context: .
+      dockerfile: ./admin_dashboard/frontend/Dockerfile
+    volumes:
+      - ./admin_dashboard/frontend:/app
+      - /app/node_modules
+    networks:
+      - internal
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:8005
+    working_dir: /app
+    command: npm run dev
+    depends_on:
+      - admin_dashboard  # Ensures backend is ready before frontend starts
+
+  # redis - Redis stream for caching
+  redis:
+    image: redis:7.2-alpine
+    container_name: redis
+    networks:
+      - internal
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+
+  # Kafka - Message broker for streaming
+  kafka:
+    image: "bitnami/kafka:3.1"
+    container_name: kafka
+    init: true
+    networks:
+      - internal
+    ports:
+      - "9092:9092"       # Kafka
+    environment:
+      - KAFKA_CFG_ZOOKEEPER_CONNECT=zookeeper:2181
+      - KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT
+      - KAFKA_CFG_LISTENERS=PLAINTEXT://:9092
+      - KAFKA_CFG_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - ALLOW_PLAINTEXT_LISTENER=yes
+      - KAFKA_CFG_LOG_RETENTION_HOURS=1
+      # Same kafka topic name as the producer of the feed that you want to consume
+      - KAFKA_TOPIC_NAME=events
+    volumes:
+      - kafka_data:/bitnami/kafka
+      - ./jmx-exporter:/opt/jmx-exporter:ro
+    depends_on:
+      - zookeeper
+
+  # Zookeeper - Coordination service for Kafka
+  zookeeper:
+    image: "bitnami/zookeeper:3.6.2"
+    container_name: zookeeper
+    init: true
+    networks:
+      - internal
+    environment:
+      - ALLOW_ANONYMOUS_LOGIN=yes
+    volumes:
+      - zookeeper_data:/bitnami/zookeeper
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  redis_data:
+    driver: local
+  kafka_data:
+    driver: local
+  zookeeper_data:
+    driver: local

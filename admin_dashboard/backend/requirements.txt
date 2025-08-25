@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+requests
+redis
+python-jose
+passlib
+bcrypt<4.1
+python-multipart
+httpx
+prometheus_client
+python-json-logger
+kafka-python
